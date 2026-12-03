@@ -116,7 +116,7 @@ AirPodsAssistBridge/
 - Добавлен независимый AudioTrack health watchdog: проверяет состояние трека, writer thread и прогресс записи; при сбое пересоздаёт keepalive с backoff 5 секунд.
 - MainActivity теперь прокручивается и показывает `Audio keepalive` (ACTIVE / RECOVERING / DEGRADED / ERROR / STOPPED).
 - Сборка на VM109 прошла; подписи v2/v3 валидны, сертификат совпадает с предыдущими версиями.
-- SHA-256 APK: `e6197482f7172ef7dc325685f3d8bbd49c28281fe95be99d623404c7d9ecbaab`.
+- SHA-256 APK: `d056a57ede62110c6910465a0f7beda6f281517bbbc5d5acf0a6ba0700eec251`.
 - SHA-256 сертификата: `a8d9ca2d2d06b38a6cc67c9d4b7c51c84029ba6e96b8cc61323ae31791dc93f9`.
 - Физическая проверка восстановления после длительной блокировки/Doze ещё не выполнена. Не считать RC подтверждённо стабильной до этого теста.
 
