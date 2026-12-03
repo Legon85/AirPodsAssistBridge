@@ -65,9 +65,9 @@ Android блокирует обычную установку APK с меньши
 a8d9ca2d2d06b38a6cc67c9d4b7c51c84029ba6e96b8cc61323ae31791dc93f9
 ```
 
-Keystore и DPAPI-файл с паролем не добавлять в Git, GitHub Releases, Issues или логи. Не создавать новый keystore для новой сборки: APK с другим сертификатом не обновит установленное приложение поверх.
+Keystore, DPAPI-файл и зашифрованный systemd credential не добавлять в Git, GitHub Releases, Issues или логи. Не создавать новый keystore для новой сборки: APK с другим сертификатом не обновит установленное приложение поверх.
 
-Текущая сборка использует локальный Windows build script, JDK, Android SDK/build-tools и локальный keystore. Поэтому подписываем APK на рабочем компьютере. GitHub Actions не получает приватный ключ. Автоматическую сборку/подпись в CI не включаем, пока отдельно не спроектируем безопасное хранение ключа и воспроизводимую сборочную среду.
+Сборка поддерживается на локальном Windows-компьютере (`Build-Experiment.ps1`) и на Ubuntu VM109 (`Build-Experiment.sh`). Обе среды используют один оригинальный signing keystore и обязаны проверять опубликованный SHA-256 сертификата. На VM109 keystore находится вне репозитория в `~/.config/airpodsassistbridge/` с правами `600`. Пароль один раз переносится из Windows DPAPI скриптом `scripts/provision-linux-signing-credential.ps1` и хранится на VM только в зашифрованном systemd credential (`/etc/credstore.encrypted/`, `600 root:root`). При сборке Linux-скрипт получает пароль через `systemd-creds decrypt` и передаёт его в stdin инструментов подписи; ручной ввод не требуется. GitHub Actions не получает приватный ключ. Автоматическую сборку/подпись в CI не включаем, пока отдельно не спроектируем безопасное хранение ключа и воспроизводимую сборочную среду.
 
 ## 5. Выпуск Pre-release
 
@@ -76,12 +76,12 @@ Keystore и DPAPI-файл с паролем не добавлять в Git, Git
 3. Если нужен пользовательский тест, подготовить кандидат:
    - увеличить `versionCode` на 1 относительно последнего опубликованного APK;
    - установить в `experiments/PlaybackPaused/AndroidManifest.xml` `versionName`, совпадающий с будущим тегом без `v`;
-   - собрать APK скриптом `experiments/PlaybackPaused/Build-Experiment.ps1`.
+   - собрать APK скриптом `experiments/PlaybackPaused/Build-Experiment.ps1` (Windows) или `experiments/PlaybackPaused/Build-Experiment.sh` (Ubuntu VM109).
 4. Проверить:
    - `apksigner verify --verbose --print-certs`;
    - package ID, `versionName` и `versionCode` через `aapt dump badging`;
    - совпадение отпечатка сертификата с указанным выше;
-   - SHA-256 APK через `Get-FileHash -Algorithm SHA256`.
+   - SHA-256 APK через `Get-FileHash -Algorithm SHA256` (Windows) или `sha256sum` (Linux).
 5. Создать GitHub Release на commit task-ветки:
    - tag: например `v0.4.2-rc.1`;
    - включить **Set as a pre-release**;
