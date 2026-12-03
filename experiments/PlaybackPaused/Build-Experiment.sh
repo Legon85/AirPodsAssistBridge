@@ -99,12 +99,14 @@ printf '%s\n' '=== ZIPALIGN ==='
 printf '%s\n' '=== SIGN APK ==='
 # The encrypted credential is decrypted directly into the signer pipe.
 # apksigner reads the keystore password first and key password second.
-if ! decrypt_signing_credential | sed -n 'p;p' | "$APKSIGNER" sign \
+if ! SIGN_INFO="$(decrypt_signing_credential | sed -n 'p;p' | "$APKSIGNER" sign \
     --ks "$KEYSTORE" --ks-key-alias "$KEYSTORE_ALIAS" \
-    --ks-pass stdin --key-pass stdin --out "$APK_FINAL" "$APK_ALIGNED"; then
+    --ks-pass stdin --key-pass stdin --out "$APK_FINAL" "$APK_ALIGNED" 2>&1)"; then
+    printf '%s\n' "$SIGN_INFO" >&2
     rm -f -- "$APK_FINAL" "$APK_FINAL.idsig"
     fail 'apksigner failed; no signed APK was retained.'
 fi
+unset SIGN_INFO
 
 printf '%s\n' '=== VERIFY SIGNATURE ==='
 SIGNATURE_INFO="$("$APKSIGNER" verify --verbose --print-certs "$APK_FINAL" 2>&1)" || {
