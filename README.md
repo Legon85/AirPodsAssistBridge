@@ -33,6 +33,8 @@
 
 Подробная схема и технические детали: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+Правила разработки, тестовых Pre-release и стабильных выпусков: [docs/RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md).
+
 Подробные примечания к конкретной сборке: [experiments/PlaybackPaused/README.md](experiments/PlaybackPaused/README.md).
 
 ## Проверенная среда
@@ -82,6 +84,7 @@ AirPodsAssistBridge/
 ├── docs/
 │   ├── ARCHITECTURE.md
 │   ├── BUILD.md
+│   ├── RELEASE_PROCESS.md
 ├── experiments/
 │   └── PlaybackPaused/
 │       ├── AndroidManifest.xml

@@ -29,32 +29,28 @@ foreach ($required in @($javac,$keytool,$androidJar,(Join-Path $tools 'aapt.exe'
 }
 New-Item -ItemType Directory -Force -Path $classes,$dex,$out,$secretDir | Out-Null
 
-# Keep the signing password encrypted with Windows DPAPI for this Windows user.
+# Never create a new signing identity automatically: it would make updates to the
+# already-installed application impossible. Restore the original key/DPAPI secret
+# from the owner's secure storage if either file is missing.
 if (-not (Test-Path -LiteralPath $keystore)) {
-    if (-not (Test-Path -LiteralPath $secretFile)) {
-        $bytes = New-Object byte[] 32
-        $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-        try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
-        $plain = -join ($bytes | ForEach-Object { $_.ToString('x2') })
-        $secure = ConvertTo-SecureString $plain -AsPlainText -Force
-        $protected = ConvertFrom-SecureString $secure
-        Set-Content -LiteralPath $secretFile -Value $protected -Encoding ASCII -NoNewline
-        $plain = $null
-        $bytes = $null
-        $secure = $null
-    }
-    $secure = ConvertTo-SecureString (Get-Content -LiteralPath $secretFile -Raw)
-    $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-    try { $password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
-    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
-    & $keytool -genkeypair -v -keystore $keystore -storetype JKS -alias $alias -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=AirPods Assist Bridge Experiment, O=HomeLab' -storepass $password -keypass $password
-    if ($LASTEXITCODE -ne 0) { throw 'Could not create experiment signing keystore.' }
-} else {
-    if (-not (Test-Path -LiteralPath $secretFile)) { throw "Keystore exists but its DPAPI password file is missing: $secretFile" }
-    $secure = ConvertTo-SecureString (Get-Content -LiteralPath $secretFile -Raw)
-    $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-    try { $password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
-    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+    throw "Signing keystore is missing: $keystore. Refusing to generate a new key."
+}
+if (-not (Test-Path -LiteralPath $secretFile)) {
+    throw "DPAPI signing-password file is missing: $secretFile. Refusing to create a new signing identity."
+}
+
+$secure = ConvertTo-SecureString (Get-Content -LiteralPath $secretFile -Raw)
+$ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+try { $password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
+finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+
+# Verify that the existing keystore is the one used by published releases.
+$keyInfo = & $keytool -list -v -keystore $keystore -alias $alias -storepass $password 2>&1
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the signing keystore.' }
+$keyInfoText = ($keyInfo -join "`n").Replace(':', '').ToLowerInvariant()
+$expectedCertificate = 'a8d9ca2d2d06b38a6cc67c9d4b7c51c84029ba6e96b8cc61323ae31791dc93f9'
+if ($keyInfoText -notmatch [regex]::Escape($expectedCertificate)) {
+    throw 'Signing certificate fingerprint does not match the published application. Refusing to build.'
 }
 
 # Clean only this experiment's generated compiler outputs.
@@ -103,8 +99,13 @@ if ($LASTEXITCODE -ne 0) { throw 'apksigner sign failed.' }
 $password = $null
 
 Write-Output '=== VERIFY SIGNATURE ==='
-& $apksigner verify --verbose --print-certs $apkFinal
+$signatureInfo = & $apksigner verify --verbose --print-certs $apkFinal 2>&1
 if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed.' }
+$signatureText = ($signatureInfo -join "`n").Replace(':', '').ToLowerInvariant()
+if ($signatureText -notmatch [regex]::Escape($expectedCertificate)) {
+    throw 'Built APK certificate fingerprint does not match the published application. Refusing to publish this artifact.'
+}
+$signatureInfo | Write-Output
 
 Write-Output '=== VERIFY PACKAGE ID ==='
 & $aapt dump badging $apkFinal | Select-Object -First 4
