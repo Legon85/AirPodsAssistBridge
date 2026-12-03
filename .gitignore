@@ -1,0 +1,40 @@
+# Local signing material — never commit
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.dpapi
+*signing-password*
+*keystore-password*
+
+# Generated Android build outputs
+/build/
+/platform/
+/classes/
+/dex/
+/experiments/PlaybackPaused/build/
+/experiments/PlaybackPaused/classes/
+/experiments/PlaybackPaused/dex/
+
+/src/
+/AndroidManifest.xml
+
+# Historical / experimental APKs in the original working directory
+/*.apk
+*.idsig
+/installed-base.apk
+/unsigned.apk
+/aligned.apk
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+*.old
