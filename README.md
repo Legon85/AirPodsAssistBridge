@@ -1,6 +1,7 @@
 # AirPods Assist Bridge
 
-**Текущая тестовая версия:** `v0.4.2-rc.1` (Pre-release candidate)  
+**Текущая тестовая версия:** `v0.4.2-rc.1` (Pre-release candidate)
+
 **Последняя Stable:** `v0.4.1`
 **Android package:** `com.homelab.airpodsassistbridge`  
 **Назначение:** управление Android-медиаплеером и Home Assistant Assist с помощью нажатий на AirPods Pro 2.
