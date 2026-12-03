@@ -253,7 +253,8 @@ public class BridgeService extends Service {
                 Thread.currentThread().interrupt();
             }
         }
-        updateAudioStatus("STOPPED");
+        lastSilentWriteElapsed = 0L;
+        if (!audioRecoveryInProgress) updateAudioStatus("STOPPED");
     }
 
     private void checkSilentAudioHealth() {
