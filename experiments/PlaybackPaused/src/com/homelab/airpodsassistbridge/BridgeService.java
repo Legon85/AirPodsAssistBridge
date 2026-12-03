@@ -19,10 +19,17 @@ public class BridgeService extends Service {
     private static final long PRIORITY_WATCHDOG_MS = 1000L;
     private static final long PRIORITY_DEBOUNCE_MS = 150L;
     private static final long PRIORITY_VERIFY_MS = 400L;
+    private static final long AUDIO_HEALTH_WATCHDOG_MS = 2000L;
+    private static final long AUDIO_WRITE_STALL_MS = 6000L;
+    private static final long AUDIO_RECOVERY_BACKOFF_MS = 5000L;
 
     private MediaSession session;
     private AudioTrack silent;
     private Thread audioThread;
+    private volatile long lastSilentWriteElapsed;
+    private long lastAudioRecoveryElapsed;
+    private int audioRecoveryFailures;
+    private boolean audioRecoveryInProgress;
     private volatile boolean running;
     private MediaSessionManager manager;
     private AudioManager audioManager;
@@ -63,6 +70,14 @@ public class BridgeService extends Service {
         }
     };
 
+    private final Runnable audioHealthWatchdog = new Runnable() {
+        @Override public void run() {
+            if (!running) return;
+            checkSilentAudioHealth();
+            handler.postDelayed(this, AUDIO_HEALTH_WATCHDOG_MS);
+        }
+    };
+
     @Override public IBinder onBind(Intent intent) { return null; }
 
     public static void notifyAssistFinished() {
@@ -90,6 +105,8 @@ public class BridgeService extends Service {
             session = createMediaSession();
             startSilence();
             registerPriorityListeners();
+            handler.removeCallbacks(audioHealthWatchdog);
+            handler.postDelayed(audioHealthWatchdog, AUDIO_HEALTH_WATCHDOG_MS);
 
             getSharedPreferences("bridge", 0).edit().putBoolean("on", true).apply();
             String owner = currentMediaKeyOwner();
@@ -173,25 +190,41 @@ public class BridgeService extends Service {
             throw new IllegalStateException("AudioTrack failed to initialize");
         }
 
-        track.play();
+        try {
+            track.play();
+        } catch (Exception e) {
+            try { track.release(); } catch (Exception ignored) {}
+            throw e;
+        }
+
         silent = track;
+        lastSilentWriteElapsed = SystemClock.elapsedRealtime();
+        audioRecoveryFailures = 0;
+        updateAudioStatus("ACTIVE");
 
         Thread thread = new Thread(() -> {
             byte[] zeros = new byte[bufferSize];
-            while (running && silent == track) {
-                try {
+            try {
+                while (running && silent == track) {
                     int written = track.write(zeros, 0, zeros.length);
                     if (written < 0) {
                         Log.w(TAG, "silent AudioTrack write failed: " + written);
                         break;
                     }
+                    if (written > 0) {
+                        lastSilentWriteElapsed = SystemClock.elapsedRealtime();
+                    }
                     Thread.sleep(60);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                } catch (Exception e) {
-                    Log.w(TAG, "silent AudioTrack stopped", e);
-                    break;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception e) {
+                Log.w(TAG, "silent AudioTrack stopped", e);
+            } finally {
+                if (running && silent == track) {
+                    updateAudioStatus("DEGRADED");
+                    Log.w(TAG, "silent AudioTrack writer exited unexpectedly");
+                    handler.post(this::checkSilentAudioHealth);
                 }
             }
         }, "AirPodsSilentKeepalive");
@@ -220,6 +253,71 @@ public class BridgeService extends Service {
                 Thread.currentThread().interrupt();
             }
         }
+        updateAudioStatus("STOPPED");
+    }
+
+    private void checkSilentAudioHealth() {
+        if (!running || priorityRestartInProgress || audioRecoveryInProgress) return;
+
+        AudioTrack track = silent;
+        Thread writer = audioThread;
+        String reason = null;
+
+        if (track == null) {
+            reason = "AudioTrack missing";
+        } else if (writer == null || !writer.isAlive()) {
+            reason = "AudioTrack writer thread stopped";
+        } else {
+            try {
+                if (track.getState() != AudioTrack.STATE_INITIALIZED) {
+                    reason = "AudioTrack is not initialized";
+                } else if (track.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
+                    reason = "AudioTrack is not playing";
+                } else if (lastSilentWriteElapsed == 0L ||
+                        SystemClock.elapsedRealtime() - lastSilentWriteElapsed > AUDIO_WRITE_STALL_MS) {
+                    reason = "AudioTrack writes stalled";
+                }
+            } catch (Exception e) {
+                reason = "AudioTrack health check failed: " + e.getClass().getSimpleName();
+            }
+        }
+
+        if (reason == null) {
+            audioRecoveryFailures = 0;
+            return;
+        }
+
+        long now = SystemClock.elapsedRealtime();
+        if (lastAudioRecoveryElapsed > 0L &&
+                now - lastAudioRecoveryElapsed < AUDIO_RECOVERY_BACKOFF_MS) {
+            return;
+        }
+
+        lastAudioRecoveryElapsed = now;
+        audioRecoveryInProgress = true;
+        updateAudioStatus("RECOVERING");
+        Log.w(TAG, "silent AudioTrack unhealthy: " + reason + "; restarting keepalive");
+
+        try {
+            stopSilence();
+            startSilence();
+            audioRecoveryFailures = 0;
+            updateAudioStatus("ACTIVE");
+            update("Audio keepalive recovered");
+            Log.i(TAG, "silent AudioTrack recovery succeeded");
+        } catch (Exception e) {
+            audioRecoveryFailures++;
+            updateAudioStatus("ERROR (" + audioRecoveryFailures + ")");
+            update("Audio keepalive recovery failed: " + e.getClass().getSimpleName());
+            Log.e(TAG, "silent AudioTrack recovery failed", e);
+        } finally {
+            audioRecoveryInProgress = false;
+        }
+    }
+
+    private void updateAudioStatus(String value) {
+        getSharedPreferences("bridge", 0).edit().putString("audio_status", value).apply();
+        Log.i(TAG, "Audio keepalive status: " + value);
     }
 
     private void registerPriorityListeners() {
