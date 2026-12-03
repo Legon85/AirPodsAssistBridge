@@ -2,8 +2,8 @@
 set -Eeuo pipefail
 
 # Native Linux build for AirPods Assist Bridge.
-# The signing password is requested interactively and passed to keytool/apksigner
-# through stdin only. It is never written to disk or placed in process arguments.
+# Signing credentials are stored with systemd-creds, bound to this VM's host key.
+# Plaintext is piped directly to keytool/apksigner and is never written to disk.
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -23,6 +23,7 @@ AAPT="$BUILD_TOOLS/aapt"
 D8="$BUILD_TOOLS/d8"
 ZIPALIGN="$BUILD_TOOLS/zipalign"
 APKSIGNER="$BUILD_TOOLS/apksigner"
+SYSTEMD_CREDS="$(command -v systemd-creds || true)"
 
 CLASSES_DIR="$EXP_DIR/classes"
 DEX_DIR="$EXP_DIR/dex"
@@ -30,6 +31,8 @@ OUT_DIR="$EXP_DIR/build"
 MANIFEST="$EXP_DIR/AndroidManifest.xml"
 KEYSTORE="${AIRPODS_SIGNING_KEYSTORE:-$HOME/.config/airpodsassistbridge/experiment-signing.jks}"
 KEYSTORE_ALIAS="bridge-experiment"
+CREDENTIAL_NAME="airpodsassistbridge-signing-password"
+CREDENTIAL_FILE="/etc/credstore.encrypted/$CREDENTIAL_NAME"
 APK_UNSIGNED="$OUT_DIR/unsigned.apk"
 APK_ALIGNED="$OUT_DIR/aligned.apk"
 APK_FINAL="$OUT_DIR/AirPodsAssistBridge.apk"
@@ -40,30 +43,29 @@ for required in "$JAVAC" "$KEYTOOL" "$ANDROID_JAR" "$AAPT" "$D8" "$ZIPALIGN" "$A
     [[ -f "$required" || -x "$required" ]] || fail "Required build input missing: $required"
 done
 command -v zip >/dev/null 2>&1 || fail 'zip is required (install with: sudo apt install zip)'
+command -v sudo >/dev/null 2>&1 || fail 'sudo is required to access the encrypted system credential.'
+[[ -n "$SYSTEMD_CREDS" ]] || fail 'systemd-creds is required.'
 [[ -d "$EXP_DIR/src" ]] || fail "Java source directory missing: $EXP_DIR/src"
 [[ -f "$KEYSTORE" ]] || fail "Original signing keystore missing: $KEYSTORE"
+sudo -n true || fail 'Non-interactive sudo is required for systemd-creds.'
+sudo -n test -s "$CREDENTIAL_FILE" || fail "Encrypted signing credential is missing: $CREDENTIAL_FILE. Run scripts/provision-linux-signing-credential.ps1 once from Windows."
 
 KEYSTORE_MODE="$(stat -c '%a' "$KEYSTORE")"
 [[ "$KEYSTORE_MODE" == '600' ]] || fail "Keystore permissions must be 600; current mode is $KEYSTORE_MODE"
 
-[[ -t 0 ]] || fail 'Run this script from an interactive terminal to enter the signing password securely.'
-read -r -s -p 'Signing keystore password (input hidden): ' KS_PASSWORD
-printf '\n'
-[[ -n "$KS_PASSWORD" ]] || fail 'Signing password cannot be empty.'
-trap 'unset KS_PASSWORD 2>/dev/null || true' EXIT
+decrypt_signing_credential() {
+    sudo -n "$SYSTEMD_CREDS" --name="$CREDENTIAL_NAME" decrypt "$CREDENTIAL_FILE" -
+}
 
 # Validate the original alias and certificate before compiling anything.
-if ! KEY_INFO="$(printf '%s\n' "$KS_PASSWORD" | "$KEYTOOL" -list -v -keystore "$KEYSTORE" -alias "$KEYSTORE_ALIAS" 2>&1)"; then
-    unset KS_PASSWORD
+# The encrypted credential is decrypted only into the keytool stdin pipe.
+if ! KEY_INFO="$(decrypt_signing_credential | "$KEYTOOL" -list -v -keystore "$KEYSTORE" -alias "$KEYSTORE_ALIAS" 2>&1)"; then
     printf '%s\n' "$KEY_INFO" | tail -n 8 >&2
-    fail 'Could not open the signing keystore or alias.'
+    fail 'Could not open the signing keystore or alias using the encrypted system credential.'
 fi
 KEY_CERT_SHA256="$(printf '%s\n' "$KEY_INFO" | sed -nE 's/^[[:space:]]*SHA256: ([0-9A-Fa-f:]+)$/\1/p' | tr -d ':' | tr '[:upper:]' '[:lower:]' | head -n 1)"
 unset KEY_INFO
-[[ "$KEY_CERT_SHA256" == "$EXPECTED_CERT_SHA256" ]] || {
-    unset KS_PASSWORD
-    fail 'Keystore certificate does not match the published application identity.'
-}
+[[ "$KEY_CERT_SHA256" == "$EXPECTED_CERT_SHA256" ]] || fail 'Keystore certificate does not match the published application identity.'
 printf 'Signing identity verified: %s\n' "$KEY_CERT_SHA256"
 
 # Clean only generated outputs belonging to this experiment.
@@ -95,16 +97,14 @@ printf '%s\n' '=== ZIPALIGN ==='
 "$ZIPALIGN" -f 4 "$APK_UNSIGNED" "$APK_ALIGNED"
 
 printf '%s\n' '=== SIGN APK ==='
+# The encrypted credential is decrypted directly into the signer pipe.
 # apksigner reads the keystore password first and key password second.
-# Both are supplied over stdin; no temporary plaintext secret file is created.
-if ! printf '%s\n%s\n' "$KS_PASSWORD" "$KS_PASSWORD" | "$APKSIGNER" sign \
+if ! decrypt_signing_credential | sed -n 'p;p' | "$APKSIGNER" sign \
     --ks "$KEYSTORE" --ks-key-alias "$KEYSTORE_ALIAS" \
     --ks-pass stdin --key-pass stdin --out "$APK_FINAL" "$APK_ALIGNED"; then
-    unset KS_PASSWORD
     rm -f -- "$APK_FINAL" "$APK_FINAL.idsig"
     fail 'apksigner failed; no signed APK was retained.'
 fi
-unset KS_PASSWORD
 
 printf '%s\n' '=== VERIFY SIGNATURE ==='
 SIGNATURE_INFO="$("$APKSIGNER" verify --verbose --print-certs "$APK_FINAL" 2>&1)" || {

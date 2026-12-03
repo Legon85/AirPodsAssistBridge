@@ -23,8 +23,49 @@ $apkFinal = Join-Path $out 'AirPodsAssistBridge.apk'
 $secretDir = Join-Path $env:APPDATA 'AirPodsAssistBridge'
 $secretFile = Join-Path $secretDir 'experiment-signing-password.dpapi'
 $alias = 'bridge-experiment'
+$java = Join-Path $jdk 'java.exe'
+$apksignerJar = Join-Path $tools 'lib\apksigner.jar'
 
-foreach ($required in @($javac,$keytool,$androidJar,(Join-Path $tools 'aapt.exe'),(Join-Path $tools 'zipalign.exe'),(Join-Path $tools 'd8.bat'),(Join-Path $tools 'apksigner.bat'),(Join-Path $tools 'lib\d8.jar'),(Join-Path $tools 'lib\apksigner.jar'),$manifest)) {
+function Invoke-ProcessWithStdin {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [Parameter(Mandatory)][string]$Arguments,
+        [Parameter(Mandatory)][byte[]]$InputBytes
+    )
+
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $FilePath
+    $psi.Arguments = $Arguments
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $psi
+    if (-not $process.Start()) { throw "Could not start process: $FilePath" }
+
+    try {
+        $process.StandardInput.BaseStream.Write($InputBytes, 0, $InputBytes.Length)
+        $process.StandardInput.BaseStream.Flush()
+        $process.StandardInput.Close()
+        $stdout = $process.StandardOutput.ReadToEnd()
+        $stderr = $process.StandardError.ReadToEnd()
+        $process.WaitForExit()
+
+        return [pscustomobject]@{
+            ExitCode = $process.ExitCode
+            StdOut   = $stdout
+            StdErr   = $stderr
+        }
+    }
+    finally {
+        $process.Dispose()
+    }
+}
+
+foreach ($required in @($javac,$keytool,$java,$androidJar,(Join-Path $tools 'aapt.exe'),(Join-Path $tools 'zipalign.exe'),(Join-Path $tools 'd8.bat'),(Join-Path $tools 'lib\d8.jar'),$apksignerJar,$manifest)) {
     if (-not (Test-Path -LiteralPath $required)) { throw "Required build input missing: $required" }
 }
 New-Item -ItemType Directory -Force -Path $classes,$dex,$out,$secretDir | Out-Null
@@ -42,12 +83,22 @@ if (-not (Test-Path -LiteralPath $secretFile)) {
 $secure = ConvertTo-SecureString (Get-Content -LiteralPath $secretFile -Raw)
 $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
 try { $password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
-finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+finally {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+    $secure.Dispose()
+}
 
-# Verify that the existing keystore is the one used by published releases.
-$keyInfo = & $keytool -list -v -keystore $keystore -alias $alias -storepass $password 2>&1
-if ($LASTEXITCODE -ne 0) { throw 'Could not read the signing keystore.' }
-$keyInfoText = ($keyInfo -join "`n").Replace(':', '').ToLowerInvariant()
+# Verify the existing release keystore without exposing its password in process arguments.
+$passwordBytes = [System.Text.Encoding]::UTF8.GetBytes($password + [char]10)
+try {
+    $keyArgs = '-list -v -keystore "' + $keystore + '" -alias "' + $alias + '"'
+    $keyResult = Invoke-ProcessWithStdin -FilePath $keytool -Arguments $keyArgs -InputBytes $passwordBytes
+}
+finally {
+    [Array]::Clear($passwordBytes, 0, $passwordBytes.Length)
+}
+if ($keyResult.ExitCode -ne 0) { throw "Could not read the signing keystore: $($keyResult.StdErr)" }
+$keyInfoText = ($keyResult.StdOut + "`n" + $keyResult.StdErr).Replace(':', '').ToLowerInvariant()
 $expectedCertificate = 'a8d9ca2d2d06b38a6cc67c9d4b7c51c84029ba6e96b8cc61323ae31791dc93f9'
 if ($keyInfoText -notmatch [regex]::Escape($expectedCertificate)) {
     throw 'Signing certificate fingerprint does not match the published application. Refusing to build.'
@@ -93,13 +144,19 @@ $zipalign = Join-Path $tools 'zipalign.exe'
 if ($LASTEXITCODE -ne 0) { throw 'zipalign failed.' }
 
 Write-Output '=== SIGN APK ==='
-$apksigner = Join-Path $tools 'apksigner.bat'
-& $apksigner sign --ks $keystore --ks-key-alias $alias --ks-pass "pass:$password" --key-pass "pass:$password" --out $apkFinal $apkAligned
-if ($LASTEXITCODE -ne 0) { throw 'apksigner sign failed.' }
-$password = $null
+$signBytes = [System.Text.Encoding]::UTF8.GetBytes($password + "`n" + $password + "`n")
+try {
+    $signArgs = '-jar "' + $apksignerJar + '" sign --ks "' + $keystore + '" --ks-key-alias "' + $alias + '" --ks-pass stdin --key-pass stdin --out "' + $apkFinal + '" "' + $apkAligned + '"'
+    $signResult = Invoke-ProcessWithStdin -FilePath $java -Arguments $signArgs -InputBytes $signBytes
+}
+finally {
+    [Array]::Clear($signBytes, 0, $signBytes.Length)
+    $password = $null
+}
+if ($signResult.ExitCode -ne 0) { throw "apksigner sign failed: $($signResult.StdErr)" }
 
 Write-Output '=== VERIFY SIGNATURE ==='
-$signatureInfo = & $apksigner verify --verbose --print-certs $apkFinal 2>&1
+$signatureInfo = & $java -jar $apksignerJar verify --verbose --print-certs $apkFinal 2>&1
 if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed.' }
 $signatureText = ($signatureInfo -join "`n").Replace(':', '').ToLowerInvariant()
 if ($signatureText -notmatch [regex]::Escape($expectedCertificate)) {

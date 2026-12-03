@@ -755,6 +755,7 @@ experiments/PlaybackPaused/
 | `experiments/PlaybackPaused/src/com/homelab/airpodsassistbridge/AssistReturnReceiver.java` | Обратный broadcast от watchdog |
 | `experiments/PlaybackPaused/Build-Experiment.ps1` | Полная сборка APK в Windows |
 | `experiments/PlaybackPaused/Build-Experiment.sh` | Полная сборка APK в Ubuntu VM109 |
+| `scripts/provision-linux-signing-credential.ps1` | Однократный перенос DPAPI-секрета в зашифрованное systemd credential на VM109 |
 | `scripts/assist-watchdog.sh` | Исходник shell watchdog |
 
 В корне проекта также остались старые `src`, `AndroidManifest.xml`, `AirPodsAssistBridge-test.apk`, `aligned.apk`, `installed-base.apk` и другие артефакты предыдущих сборок. **Не использовать их как источник текущей версии.** Каноническая сборка — только `experiments/PlaybackPaused`.
@@ -775,7 +776,9 @@ experiments/PlaybackPaused/
 - Android SDK Platform 36, Build Tools 35.0.0, Platform Tools 37.0.3;
 - SDK: `/home/zre12f/Android/Sdk`;
 - оригинальный keystore: `/home/zre12f/.config/airpodsassistbridge/experiment-signing.jks` (600);
-- пароль не хранится на VM: вводится скрыто при запуске и передаётся инструментам через stdin.
+- пароль однократно переносится из Windows DPAPI скриптом `scripts/provision-linux-signing-credential.ps1`;
+- на VM пароль хранится только как зашифрованный systemd credential в `/etc/credstore.encrypted/` (600 root:root), а при сборке подаётся через stdin `keytool` / `apksigner` без ручного ввода;
+- systemd host key: `/var/lib/systemd/credential.secret` (400 root:root); TPM2 в VM не предоставлен.
 
 Сборка:
 1. очищает только generated `classes`, `dex` и промежуточные APK внутри `experiments/PlaybackPaused`;
