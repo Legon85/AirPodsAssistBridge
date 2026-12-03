@@ -9,6 +9,7 @@ import android.graphics.Color;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 public class MainActivity extends Activity {
@@ -70,7 +71,10 @@ public class MainActivity extends Activity {
         });
         button("Обновить статус", v -> refresh());
         status = label("", 15);
-        setContentView(layout);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(layout);
+        setContentView(scroll);
         refresh();
     }
 
@@ -97,9 +101,11 @@ public class MainActivity extends Activity {
         boolean on = getSharedPreferences("bridge", 0).getBoolean("on", false);
         boolean singleAssist = getSharedPreferences("bridge", 0).getBoolean("assist_single", false);
         String last = getSharedPreferences("bridge", 0).getString("last", "Событий пока нет");
+        String audioStatus = getSharedPreferences("bridge", 0).getString("audio_status", "UNKNOWN");
         status.setText("MediaSession access: " + (hasListener(this) ? "OK" : "НЕТ")
             + "\nРежим: " + (singleAssist ? "A — 1× Assist / 2× Play-Pause / 3× Next" : "B — 1× Play-Pause / 2× Next / 3× Assist")
             + "\nBridge: " + (on ? "ACTIVE" : "OFF")
+            + "\nAudio keepalive: " + audioStatus
             + "\nПоследнее событие: " + last);
     }
 
