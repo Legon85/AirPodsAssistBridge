@@ -2,18 +2,24 @@
 
 ## Среда сборки
 
-Текущая сборка выполняется локально на Windows:
+Поддерживаются две локальные среды сборки:
 
-- Windows PowerShell.
-- JDK 22 (`javac` / `keytool`).
-- Android SDK Platform 36 (`android.jar`).
-- Android build tools: `aapt`, `d8`, `zipalign`, `apksigner`.
-- 7-Zip.
-- PowerShell DPAPI для локального хранения пароля keystore.
+**Windows:**
+- Windows PowerShell и JDK 22 (`javac` / `keytool`).
+- Android SDK Platform 36 и Build Tools 35.0.0.
+- 7-Zip и PowerShell DPAPI для локального хранения пароля keystore.
+- Сборка: `experiments/PlaybackPaused/Build-Experiment.ps1`.
 
-Пути к JDK, Android SDK и 7-Zip заданы в `experiments/PlaybackPaused/Build-Experiment.ps1`. SDK и build-tools находятся вне репозитория и не включены в Git.
+**Ubuntu VM109:**
+- Ubuntu 24.04, OpenJDK 21 LTS.
+- Android SDK Platform 36, Build Tools 35.0.0 и Platform Tools 37.0.3.
+- `zip` / `unzip`.
+- Сборка: `experiments/PlaybackPaused/Build-Experiment.sh`.
+- SDK установлен вне репозитория в `/home/zre12f/Android/Sdk`.
 
-Это не Gradle-проект и не воспроизводимая GitHub Actions-сборка. Подписанный APK собирается в локальном окружении владельца.
+Linux-сценарий использует тот же оригинальный signing keystore, но не хранит пароль на VM: `Build-Experiment.sh` запрашивает его скрытым интерактивным вводом и передаёт `keytool` / `apksigner` через stdin. Пароль не помещается в аргументы процессов или временные файлы.
+
+Это не Gradle-проект и не GitHub Actions-сборка. Подписанный APK собирается в контролируемой локальной среде; приватный ключ не передаётся CI.
 
 ## Исходники и артефакт
 
@@ -23,10 +29,18 @@
 experiments/PlaybackPaused/
 ```
 
-Команда сборки из корня репозитория:
+Команды сборки из корня репозитория:
+
+Windows PowerShell:
 
 ```powershell
 & ".\experiments\PlaybackPaused\Build-Experiment.ps1"
+```
+
+Ubuntu VM109:
+
+```bash
+./experiments/PlaybackPaused/Build-Experiment.sh
 ```
 
 Результат:
@@ -41,8 +55,10 @@ experiments/PlaybackPaused/build/AirPodsAssistBridge.apk
 
 Локальные файлы подписи:
 
-- `experiments/PlaybackPaused/experiment-signing.jks`
-- `%APPDATA%/AirPodsAssistBridge/experiment-signing-password.dpapi`
+- Windows: `experiments/PlaybackPaused/experiment-signing.jks` и `%APPDATA%/AirPodsAssistBridge/experiment-signing-password.dpapi`.
+- Ubuntu VM109: `/home/zre12f/.config/airpodsassistbridge/experiment-signing.jks` (каталог `700`, файл `600`). Пароль на VM не хранится: Linux build script запрашивает его при каждой сборке.
+
+DPAPI-файл остаётся на Windows и не копируется на Ubuntu: DPAPI-привязка относится к Windows-пользователю и не является переносимым форматом хранения секрета.
 
 Оба файла исключены из Git намеренно.
 
@@ -54,9 +70,9 @@ a8d9ca2d2d06b38a6cc67c9d4b7c51c84029ba6e96b8cc61323ae31791dc93f9
 
 ### Fail-closed защита
 
-Build-Experiment.ps1 не создаёт signing key автоматически. Если keystore или DPAPI-файл с паролем отсутствует, сборка прекращается до компиляции.
+Ни один build script не создаёт signing key автоматически. Windows-скрипт прекращает работу, если отсутствует keystore или DPAPI-файл с паролем. Linux-скрипт требует оригинальный keystore и интерактивно запрашивает пароль до компиляции.
 
-Перед сборкой скрипт проверяет SHA-256 сертификата в keystore. Если отпечаток не совпадает с сертификатом опубликованных версий, сборка прекращается. Это защищает от случайного выпуска APK, который не сможет обновить уже установленное приложение.
+Оба сценария проверяют SHA-256 сертификата в keystore. Если отпечаток не совпадает с сертификатом опубликованных версий, сборка прекращается. После подписи Linux-скрипт дополнительно проверяет сертификат готового APK. Это защищает от случайного выпуска APK, который не сможет обновить уже установленное приложение.
 
 Если один из файлов потерян, восстановить оригинал из защищённого хранилища владельца. Не генерировать новый ключ и не удалять имеющийся keystore.
 

@@ -748,24 +748,34 @@ experiments/PlaybackPaused/
 
 | Файл | Назначение |
 |---|---|
-| `experiments/PlaybackPaused/AndroidManifest.xml` | Манифест v0.4.0 |
+| `experiments/PlaybackPaused/AndroidManifest.xml` | Манифест v0.4.1 |
 | `experiments/PlaybackPaused/src/com/homelab/airpodsassistbridge/MainActivity.java` | UI и настройки |
 | `experiments/PlaybackPaused/src/com/homelab/airpodsassistbridge/BridgeService.java` | MediaSession, Priority Keeper, MediaController, snapshot/resume |
 | `experiments/PlaybackPaused/src/com/homelab/airpodsassistbridge/MediaAccess.java` | NotificationListenerService |
 | `experiments/PlaybackPaused/src/com/homelab/airpodsassistbridge/AssistReturnReceiver.java` | Обратный broadcast от watchdog |
-| `experiments/PlaybackPaused/Build-Experiment.ps1` | Полная сборка APK |
+| `experiments/PlaybackPaused/Build-Experiment.ps1` | Полная сборка APK в Windows |
+| `experiments/PlaybackPaused/Build-Experiment.sh` | Полная сборка APK в Ubuntu VM109 |
 | `scripts/assist-watchdog.sh` | Исходник shell watchdog |
 
 В корне проекта также остались старые `src`, `AndroidManifest.xml`, `AirPodsAssistBridge-test.apk`, `aligned.apk`, `installed-base.apk` и другие артефакты предыдущих сборок. **Не использовать их как источник текущей версии.** Каноническая сборка — только `experiments/PlaybackPaused`.
 
 ### 11.2. Среда сборки
 
-Build script использует:
+Поддерживаются две локальные среды сборки:
 
+**Windows (`Build-Experiment.ps1`):**
 - JDK 22: `D:/Pico 4 soft/apk instllers/EZPico/tools/jdk-22/bin`;
 - Android platform 36: `platform/android-36/android.jar`;
-- build tools из `build/android-15` (каталог содержит aapt, d8, zipalign, apksigner);
-- 7-Zip: `C:/Program Files (x86)/FFAIO/bin/7z.exe`.
+- build tools из `build/android-15` (aapt, d8, zipalign, apksigner);
+- 7-Zip: `C:/Program Files (x86)/FFAIO/bin/7z.exe`;
+- пароль keystore хранится локально в DPAPI.
+
+**Ubuntu VM109 (`Build-Experiment.sh`):**
+- Ubuntu 24.04 и OpenJDK 21 LTS;
+- Android SDK Platform 36, Build Tools 35.0.0, Platform Tools 37.0.3;
+- SDK: `/home/zre12f/Android/Sdk`;
+- оригинальный keystore: `/home/zre12f/.config/airpodsassistbridge/experiment-signing.jks` (600);
+- пароль не хранится на VM: вводится скрыто при запуске и передаётся инструментам через stdin.
 
 Сборка:
 1. очищает только generated `classes`, `dex` и промежуточные APK внутри `experiments/PlaybackPaused`;
@@ -777,10 +787,18 @@ Build script использует:
 7. подписывает APK;
 8. проверяет подпись и package metadata.
 
-Команда сборки из PowerShell:
+Команды сборки:
+
+Windows PowerShell:
 
 ~~~powershell
 & "C:/Users/User/Documents/Codex/AirPodsAssistBridge/experiments/PlaybackPaused/Build-Experiment.ps1"
+~~~
+
+Ubuntu VM109:
+
+~~~bash
+./experiments/PlaybackPaused/Build-Experiment.sh
 ~~~
 
 ### 11.3. APK и подпись
