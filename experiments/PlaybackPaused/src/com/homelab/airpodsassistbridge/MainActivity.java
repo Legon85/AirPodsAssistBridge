@@ -98,15 +98,17 @@ public class MainActivity extends Activity {
 
     private void refresh() {
         if (status == null) return;
-        boolean on = getSharedPreferences("bridge", 0).getBoolean("on", false);
+        boolean on = BridgeService.isRunningNow();
         boolean singleAssist = getSharedPreferences("bridge", 0).getBoolean("assist_single", false);
         String last = getSharedPreferences("bridge", 0).getString("last", "Событий пока нет");
-        String audioStatus = getSharedPreferences("bridge", 0).getString("audio_status", "UNKNOWN");
+        String audioStatus = on
+            ? getSharedPreferences("bridge", 0).getString("audio_status", "UNKNOWN")
+            : "STOPPED";
         status.setText("MediaSession access: " + (hasListener(this) ? "OK" : "НЕТ")
             + "\nРежим: " + (singleAssist ? "A — 1× Assist / 2× Play-Pause / 3× Next" : "B — 1× Play-Pause / 2× Next / 3× Assist")
             + "\nBridge: " + (on ? "ACTIVE" : "OFF")
             + "\nAudio keepalive: " + audioStatus
-            + "\nПоследнее событие: " + last);
+            + "\nПоследнее сохранённое событие (история): " + last);
     }
 
     @Override protected void onResume() {
