@@ -74,7 +74,7 @@ mkdir -p -- "$CLASSES_DIR" "$DEX_DIR" "$OUT_DIR"
 rm -f -- "$APK_UNSIGNED" "$APK_ALIGNED" "$APK_FINAL" "$APK_FINAL.idsig"
 
 mapfile -d '' -t JAVA_SOURCES < <(find "$EXP_DIR/src" -type f -name '*.java' -print0 | sort -z)
-[[ "${#JAVA_SOURCES[@]}" -eq 4 ]] || fail "Expected 4 Java source files; found ${#JAVA_SOURCES[@]}"
+[[ "${#JAVA_SOURCES[@]}" -ge 4 ]] || fail "Expected at least 4 Java source files; found ${#JAVA_SOURCES[@]}"
 
 printf '%s\n' '=== JAVAC ==='
 "$JAVAC" -encoding UTF-8 --release 8 -classpath "$ANDROID_JAR" -d "$CLASSES_DIR" "${JAVA_SOURCES[@]}"
