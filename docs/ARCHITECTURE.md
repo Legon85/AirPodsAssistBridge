@@ -908,7 +908,7 @@ APK проверен `apksigner`: v2 и v3 подписи валидны.
 ### 15.2. Запуск и остановка
 
 - При `BT_CONNECTED` наблюдатель отправляет `AUTO_START` в обычный `BridgeService`; не создаётся отдельный AudioTrack или MediaSession.
-- `BridgeService.automaticSession` отличает автозапуск от ручного START. Ручное нажатие START передаёт управление пользователю. 
+- `BridgeService.automaticSession` отличает автозапуск от ручного START. Ручное нажатие START передаёт управление пользователю.
 - При `BT_DISCONNECTED` останавливается только автоматически запущенная служба; ручная продолжает работать, пока пользователь сам не нажмёт STOP.
 - При перезагрузке `BootRestoreReceiver` получает `BOOT_COMPLETED`, сбрасывает старый флаг и повторно регистрирует наблюдение. Сам `BridgeService` от события загрузки **не стартует**.
 - `MainActivity` показывает реальную работу службы через `BridgeService.isRunningNow()` вместо сохранённого `bridge.on`.
