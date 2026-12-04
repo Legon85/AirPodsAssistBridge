@@ -1,6 +1,11 @@
 package com.homelab.airpodsassistbridge;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentSender;
@@ -14,7 +19,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.widget.Toast;
-import java.util.regex.Pattern;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.graphics.Color;
@@ -28,6 +35,7 @@ public class MainActivity extends Activity {
     private LinearLayout layout;
     private TextView status;
     private static final int AIRPODS_ASSOCIATION_REQUEST = 4102;
+    private static final int AIRPODS_BLUETOOTH_PERMISSION_REQUEST = 4103;
 
     public static boolean hasListener(Context c) {
         String enabled = Settings.Secure.getString(c.getContentResolver(), "enabled_notification_listeners");
@@ -116,41 +124,116 @@ public class MainActivity extends Activity {
                 return;
             }
 
-            CompanionDeviceManager cdm = getSystemService(CompanionDeviceManager.class);
-            if (cdm == null) throw new IllegalStateException("CompanionDeviceManager unavailable");
+            // A name-only CDM scan may miss headphones that are already paired and
+            // connected. An address filter with singleDevice makes Android also
+            // inspect its bonded-device list before starting discovery.
+            if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                    != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(
+                    new String[]{Manifest.permission.BLUETOOTH_CONNECT},
+                    AIRPODS_BLUETOOTH_PERMISSION_REQUEST);
+                return;
+            }
 
-            BluetoothDeviceFilter filter = new BluetoothDeviceFilter.Builder()
-                .setNamePattern(Pattern.compile("(?i).*AirPods.*"))
-                .build();
-            AssociationRequest request = new AssociationRequest.Builder()
-                .addDeviceFilter(filter)
-                .setSingleDevice(true)
-                .build();
+            BluetoothManager manager = getSystemService(BluetoothManager.class);
+            BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+            if (adapter == null || !adapter.isEnabled()) {
+                Toast.makeText(this, "Сначала включи Bluetooth", Toast.LENGTH_LONG).show();
+                return;
+            }
 
-            cdm.associate(request, new CompanionDeviceManager.Callback() {
-                @Override public void onAssociationPending(IntentSender sender) {
+            List<BluetoothDevice> pairedAirPods = new ArrayList<>();
+            for (BluetoothDevice device : adapter.getBondedDevices()) {
+                String name = device.getName();
+                if (name != null && name.toLowerCase(Locale.ROOT).contains("airpods")) {
+                    pairedAirPods.add(device);
+                }
+            }
+
+            if (pairedAirPods.isEmpty()) {
+                Toast.makeText(this, "Сначала сопряги AirPods в настройках Bluetooth Android",
+                    Toast.LENGTH_LONG).show();
+                return;
+            }
+
+            if (pairedAirPods.size() == 1) {
+                associateBondedAirPods(pairedAirPods.get(0).getAddress());
+                return;
+            }
+
+            String[] deviceNames = new String[pairedAirPods.size()];
+            for (int i = 0; i < pairedAirPods.size(); i++) {
+                deviceNames[i] = pairedAirPods.get(i).getName();
+            }
+            new AlertDialog.Builder(this)
+                .setTitle("Выбери сопряжённые AirPods")
+                .setItems(deviceNames, (dialog, selected) -> {
                     try {
-                        startIntentSenderForResult(sender, AIRPODS_ASSOCIATION_REQUEST,
-                            null, 0, 0, 0);
-                    } catch (IntentSender.SendIntentException e) {
-                        Log.e("APB", "companion association UI could not open", e);
-                        Toast.makeText(MainActivity.this, "Не удалось открыть выбор AirPods", Toast.LENGTH_LONG).show();
+                        associateBondedAirPods(pairedAirPods.get(selected).getAddress());
+                    } catch (RuntimeException e) {
+                        showAssociationError(e);
                     }
-                }
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+        } catch (RuntimeException e) {
+            showAssociationError(e);
+        }
+    }
 
-                @Override public void onAssociationCreated(AssociationInfo info) {
-                    saveAssociationAndObserve(info);
-                }
+    private void associateBondedAirPods(String address) {
+        CompanionDeviceManager cdm = getSystemService(CompanionDeviceManager.class);
+        if (cdm == null) throw new IllegalStateException("CompanionDeviceManager unavailable");
 
-                @Override public void onFailure(CharSequence errorMessage) {
-                    Log.w("APB", "companion association rejected: " + errorMessage);
-                    Toast.makeText(MainActivity.this, "Привязка не завершена: " + errorMessage,
+        // AOSP explicitly searches getBondedDevices() for this combination.
+        // Do not store or hardcode the MAC: the user chooses the existing pair.
+        BluetoothDeviceFilter filter = new BluetoothDeviceFilter.Builder()
+            .setAddress(address)
+            .build();
+        AssociationRequest request = new AssociationRequest.Builder()
+            .addDeviceFilter(filter)
+            .setSingleDevice(true)
+            .build();
+
+        cdm.associate(request, new CompanionDeviceManager.Callback() {
+            @Override public void onAssociationPending(IntentSender sender) {
+                try {
+                    startIntentSenderForResult(sender, AIRPODS_ASSOCIATION_REQUEST,
+                        null, 0, 0, 0);
+                } catch (IntentSender.SendIntentException e) {
+                    Log.e("APB", "companion association UI could not open", e);
+                    Toast.makeText(MainActivity.this, "Не удалось открыть подтверждение AirPods",
                         Toast.LENGTH_LONG).show();
                 }
-            }, new Handler(Looper.getMainLooper()));
-        } catch (RuntimeException e) {
-            Log.e("APB", "companion association failed", e);
-            Toast.makeText(this, "Не удалось включить автозапуск: " + e.getMessage(),
+            }
+
+            @Override public void onAssociationCreated(AssociationInfo info) {
+                saveAssociationAndObserve(info);
+            }
+
+            @Override public void onFailure(CharSequence errorMessage) {
+                Log.w("APB", "companion association rejected: " + errorMessage);
+                Toast.makeText(MainActivity.this, "Привязка не завершена: " + errorMessage,
+                    Toast.LENGTH_LONG).show();
+            }
+        }, new Handler(Looper.getMainLooper()));
+    }
+
+    private void showAssociationError(RuntimeException e) {
+        Log.e("APB", "companion association failed", e);
+        Toast.makeText(this, "Не удалось включить автозапуск: " + e.getMessage(),
+            Toast.LENGTH_LONG).show();
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode,
+            String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != AIRPODS_BLUETOOTH_PERMISSION_REQUEST) return;
+        if (grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            requestAirPodsAssociation();
+        } else {
+            Toast.makeText(this, "Разреши доступ к Bluetooth для выбора AirPods",
                 Toast.LENGTH_LONG).show();
         }
     }
