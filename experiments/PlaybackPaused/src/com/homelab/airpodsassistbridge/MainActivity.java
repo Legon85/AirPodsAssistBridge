@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.Intent;
 import android.content.IntentSender;
 import android.content.pm.PackageManager;
@@ -34,6 +35,25 @@ import android.widget.TextView;
 public class MainActivity extends Activity {
     private LinearLayout layout;
     private TextView status;
+    // Preferences are shared by MainActivity and the background companion/media services.
+    // Keep a strong reference: SharedPreferences only holds weak listener references.
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable pendingStatusRefresh = () -> {
+        if (status != null) refresh();
+    };
+    private final SharedPreferences.OnSharedPreferenceChangeListener statusListener =
+        (prefs, key) -> {
+            // Foreground UI stays live without polling, even when CDM delivers a
+            // connection event while MainActivity is already visible.
+            if ("on".equals(key) || "audio_status".equals(key)
+                    || "auto_bt_enabled".equals(key)
+                    || "auto_bt_observation".equals(key)
+                    || "auto_bt_association_id".equals(key)
+                    || "assist_single".equals(key) || "last".equals(key)) {
+                uiHandler.removeCallbacks(pendingStatusRefresh);
+                uiHandler.post(pendingStatusRefresh);
+            }
+        };
     private static final int AIRPODS_ASSOCIATION_REQUEST = 4102;
     private static final int AIRPODS_BLUETOOTH_PERMISSION_REQUEST = 4103;
 
@@ -305,8 +325,24 @@ public class MainActivity extends Activity {
             + "\nПоследнее сохранённое событие (история): " + last);
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        getSharedPreferences("bridge", 0)
+            .registerOnSharedPreferenceChangeListener(statusListener);
+        // Reconcile any changes made while this Activity was not visible.
+        uiHandler.removeCallbacks(pendingStatusRefresh);
+        uiHandler.post(pendingStatusRefresh);
+    }
+
     @Override protected void onResume() {
         super.onResume();
         if (status != null) refresh();
+    }
+
+    @Override protected void onStop() {
+        getSharedPreferences("bridge", 0)
+            .unregisterOnSharedPreferenceChangeListener(statusListener);
+        uiHandler.removeCallbacks(pendingStatusRefresh);
+        super.onStop();
     }
 }
