@@ -31,6 +31,7 @@ public class BridgeService extends Service {
     private int audioRecoveryFailures;
     private boolean audioRecoveryInProgress;
     private volatile boolean running;
+    private boolean automaticSession;
     private MediaSessionManager manager;
     private AudioManager audioManager;
     private AudioManager.OnModeChangedListener audioModeListener;
@@ -86,6 +87,14 @@ public class BridgeService extends Service {
         return instance != null && instance.running;
     }
 
+    /** Disconnect callbacks can only stop a service they started automatically. */
+    public static void stopAutomaticIfRunning(Context context) {
+        BridgeService instance = runningInstance;
+        if (instance != null && instance.running && instance.automaticSession) {
+            context.stopService(new Intent(context, BridgeService.class));
+        }
+    }
+
     public static void notifyAssistFinished() {
         BridgeService service = runningInstance;
         if (service == null) {
@@ -101,7 +110,13 @@ public class BridgeService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (running) return START_STICKY;
+        boolean autoRequested = intent != null && "AUTO_START".equals(intent.getAction());
+        if (running) {
+            // A user pressing START explicitly takes over control from auto mode.
+            if (!autoRequested) automaticSession = false;
+            return automaticSession ? START_NOT_STICKY : START_STICKY;
+        }
+        automaticSession = autoRequested;
 
         try {
             createNotification();
@@ -123,7 +138,7 @@ public class BridgeService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        return START_STICKY;
+        return automaticSession ? START_NOT_STICKY : START_STICKY;
     }
 
     private MediaSession createMediaSession() {
@@ -839,6 +854,7 @@ public class BridgeService extends Service {
 
     @Override public void onDestroy() {
         if (runningInstance == this) runningInstance = null;
+        automaticSession = false;
         running = false;
         handler.removeCallbacksAndMessages(null);
 
