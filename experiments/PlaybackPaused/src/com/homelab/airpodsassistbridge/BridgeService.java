@@ -80,6 +80,12 @@ public class BridgeService extends Service {
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
+    // This is process-local runtime state, unlike SharedPreferences which survive a reboot.
+    public static boolean isRunningNow() {
+        BridgeService instance = runningInstance;
+        return instance != null && instance.running;
+    }
+
     public static void notifyAssistFinished() {
         BridgeService service = runningInstance;
         if (service == null) {
